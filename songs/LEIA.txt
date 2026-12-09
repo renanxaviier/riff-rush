@@ -1,0 +1,5 @@
+Esta pasta vem vazia de propósito.
+
+O Riff Rush não distribui músicas nem charts. Coloque aqui as suas próprias músicas
+(pastas no formato do Clone Hero: notes.chart ou notes.mid + áudio + song.ini),
+ou gere charts a partir dos seus MP3 com ferramentas/criar_charts.py.

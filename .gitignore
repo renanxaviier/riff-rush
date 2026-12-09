@@ -1,0 +1,32 @@
+# Godot
+.godot/
+build/
+*.tmp
+export_credentials.cfg
+
+# Builds
+*.apk
+*.aab
+*.idsig
+*.exe
+*.pck
+
+# Músicas, áudios e charts NÃO vão para o repositório (direitos autorais)
+songs/*
+!songs/LEIA.txt
+importar/
+charts_geradas_backup/
+*.mp3
+*.ogg
+*.wav
+*.opus
+*.mid
+*.chart
+
+# Ferramentas
+__pycache__/
+*.pyc
+*_log.txt
+separador/
+cache/
+venv/
