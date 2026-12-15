@@ -16,6 +16,12 @@ const LEAD_IN := 2.5           ## contagem antes da música
 const BASE_LOOKAHEAD := 1.6    ## segundos que uma nota leva para descer a pista (velocidade 1x)
 const PERSPECTIVE := 2.2
 const Z_BOTTOM := -0.15
+# Arte da mesa (art/ui/mesa.png, 1512x2688): medidas em pixels da imagem
+const MESA_HIT := 2249.0       # barra dourada = linha de acerto
+const MESA_VANISH := -638.7    # ponto de fuga das bordas
+const MESA_RATE := 0.2508      # meia-largura das 5 pistas por pixel abaixo do ponto de fuga
+const MESA_CX := 753.5         # centro das pistas
+const MESA_TOP := 300.0        # onde a mesa termina (esfumaçado) lá no fundo
 const SQUASH := 0.55
 const NOTE_POINTS := 50
 const SUSTAIN_POINTS_PER_SEC := 50.0
@@ -131,6 +137,12 @@ var stage_glow: Node2D
 var stage_land := false
 var tex_stage: Texture2D
 var tex_wood: Texture2D
+var tex_mesa: Texture2D
+var tex_meter: Array[Texture2D] = []    # 8 estágios do termômetro (8 = especial ativo)
+var tex_raio: Array[Texture2D] = []     # 8 estágios do botão do raio
+var tex_mult := {}                      # 1,2,3,4,8 -> selo; 0 -> moldura
+var tex_star := {}                      # vazia, meia, cheia, especial
+var tex_note := {}                      # "nota_0", "nota_brilho_0", "estrela_0", ..., "nota_ciano"
 var tex_paper: Texture2D
 var tex_sparks: Texture2D
 var tex_smoke: Texture2D
@@ -849,13 +861,16 @@ func _show_results(failed: bool) -> void:
 	var col := _show_overlay(title, "", buttons)
 	if not failed:
 		Global.set_best_stars(chart_path, Global.play_difficulty, stars)
+		# conta na nuvem (se entrou com Google): envia o resultado; o servidor guarda só se for recorde
+		if Global.account and Global.account.is_logged_in():
+			Global.account.submit(Global.selected_song, Global.play_difficulty, final_score, stars, acc, max_combo)
 	var pose_tex := Global.char_texture(Global.character, 3 if failed else 4)
 	if pose_tex:
 		var pic := TextureRect.new()
 		pic.texture = pose_tex
 		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		pic.custom_minimum_size = Vector2(0, 230)
+		pic.custom_minimum_size = Vector2(0, 110 if _is_landscape(get_viewport_rect().size) else 230)
 		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if failed:
 			pic.modulate = Color(0.75, 0.6, 0.58)
@@ -1015,8 +1030,9 @@ func _show_overlay(title: String, body: String, buttons: Array) -> VBoxContainer
 	center.add_child(panel)
 	Global.pop_in(panel)
 
+	var land := _is_landscape(get_viewport_rect().size)
 	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 18)
+	col.add_theme_constant_override("separation", 8 if land else 18)
 	panel.add_child(col)
 	var title_box := CenterContainer.new()
 	title_box.add_child(Global.make_paper_label(title, 46, -2.5, title != "VAIADO!"))
@@ -1024,10 +1040,15 @@ func _show_overlay(title: String, body: String, buttons: Array) -> VBoxContainer
 	if body != "":
 		col.add_child(Global.make_label(body, 28, Global.C_CREAM, true, true))
 	var first: Button = null
+	# deitado: botões lado a lado, para tudo caber na altura da tela
+	var btn_box: BoxContainer = HBoxContainer.new() if land else VBoxContainer.new()
+	btn_box.add_theme_constant_override("separation", 12 if land else 18)
+	col.add_child(btn_box)
 	for entry in buttons:
-		var b: Button = Global.make_button(String(entry[0]), 30, 84, "brick" if first == null else "dark")
+		var b: Button = Global.make_button(String(entry[0]), 28 if land else 30, 70 if land else 84, "brick" if first == null else "dark")
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(entry[1])
-		col.add_child(b)
+		btn_box.add_child(b)
 		if first == null:
 			first = b
 	if first and Global.joy_mode:
@@ -1109,7 +1130,25 @@ func _setup_stage() -> void:
 	var vp := get_viewport_rect().size
 	stage_land = _is_landscape(vp)
 	tex_stage = Global.tex("res://art/stage/palco_horizontal.jpg" if stage_land else "res://art/stage/palco_vertical.jpg")
-	tex_wood = Global.tex("res://art/ui/wood.png")
+	tex_mesa = Global.tex("res://art/ui/mesa.png")
+	for i in 8:
+		tex_meter.append(Global.tex("res://art/hud/meter_%d.png" % (i + 1)))
+		tex_raio.append(Global.tex("res://art/hud/raio_%d.png" % (i + 1)))
+	for m: int in [1, 2, 3, 4, 8]:
+		tex_mult[m] = Global.tex("res://art/hud/mult_%d.png" % m)
+	tex_mult[0] = Global.tex("res://art/hud/mult_moldura.png")
+	for lane in 5:
+		for kind: String in ["nota_", "nota_brilho_", "estrela_", "estrela_brilho_"]:
+			tex_note[kind + str(lane)] = Global.tex("res://art/notes/%s%d.png" % [kind, lane])
+	tex_note["nota_ciano"] = Global.tex("res://art/notes/nota_ciano.png")
+	for lane in 5:
+		tex_note["hopo_%d" % lane] = Global.tex("res://art/notes/hopo_%d.png" % lane)
+		tex_note["tap_%d" % lane] = Global.tex("res://art/notes/tap_%d.png" % lane)
+	for k: String in ["aberta", "aberta_hopo", "aberta_tap"]:
+		tex_note[k] = Global.tex("res://art/notes/%s.png" % k)
+	tex_note["nota_ciano_brilho"] = Global.tex("res://art/notes/nota_ciano_brilho.png")
+	for k: String in ["vazia", "meia", "cheia", "especial"]:
+		tex_star[k] = Global.tex("res://art/hud/estrela_%s.png" % k)
 	tex_paper = Global.tex("res://art/ui/paper.png")
 	for i in 4:
 		tex_crowd.append(Global.tex("res://art/crowd/crowd_%d.png" % (i + 1)))
@@ -1123,7 +1162,6 @@ func _setup_stage() -> void:
 		fire_hit.append(Global.tex("res://art/fx/fire/impacto_%02d.png" % (i + 1)))
 	for i in 8:
 		fire_jet.append(Global.tex("res://art/fx/fire/jato_%02d.png" % (i + 1)))
-	texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED  # a madeira da pista se repete
 	for i in 6:
 		smoke_puffs.append(Vector3(rng.randf(), rng.randf_range(0.0, TAU), rng.randf_range(0.8, 1.6)))
 
@@ -1419,57 +1457,41 @@ func _wood_alpha(z: float) -> float:
 	return lerpf(0.97, 0.0, smoothstep(0.72, 1.0, z))
 
 
+## Retângulo onde a arte da mesa é desenhada. A largura casa as 5 pistas com _lw;
+## a altura casa o ponto de fuga da arte com o da projeção das notas (_top_y/_hit_y),
+## então as notas correm exatamente sobre as divisórias desenhadas.
+func _mesa_rect(vp: Vector2) -> Rect2:
+	var hit := _hit_y(vp)
+	var top := _top_y(vp)
+	var s_min := _scale(1.0)
+	var vanish := top - (hit - top) * s_min / (1.0 - s_min)  # onde a meia-largura vira zero
+	var sx := 2.5 * _lw(vp) / (MESA_RATE * (MESA_HIT - MESA_VANISH))
+	var sy := (hit - vanish) / (MESA_HIT - MESA_VANISH)
+	var size := Vector2(tex_mesa.get_width() * sx, tex_mesa.get_height() * sy)
+	return Rect2(Vector2(vp.x * 0.5 - MESA_CX * sx, hit - MESA_HIT * sy), size)
+
+
 func _draw_highway(vp: Vector2) -> void:
-	# Madeira parada: os veios correm ao longo das pistas e não se mexem.
-	# O movimento fica com as emendas das tábuas (batidas) e as notas.
-	var segs := 14 if Global.fx_light else 24
-	var warm := Color(1.12, 0.92, 0.75) if sp_active else Color(1, 1, 1)
-	for k in segs:
-		var z0 := lerpf(Z_BOTTOM, 1.0, float(k) / segs)
-		var z1 := lerpf(Z_BOTTOM, 1.0, float(k + 1) / segs)
-		var pts := PackedVector2Array([_pt(vp, -0.5, z0), _pt(vp, 4.5, z0), _pt(vp, 4.5, z1), _pt(vp, -0.5, z1)])
-		var b0 := 0.86 - 0.38 * maxf(z0, 0.0)
-		var b1 := 0.86 - 0.38 * maxf(z1, 0.0)
-		var c0 := Color(b0 * warm.r, b0 * warm.g, b0 * warm.b, _wood_alpha(z0))
-		var c1 := Color(b1 * warm.r, b1 * warm.g, b1 * warm.b, _wood_alpha(z1))
-		var v0 := float(k) / segs * 1.6
-		var v1 := float(k + 1) / segs * 1.6
-		draw_polygon(pts, PackedColorArray([c0, c0, c1, c1]),
-			PackedVector2Array([Vector2(0, v0), Vector2(1, v0), Vector2(1, v1), Vector2(0, v1)]), tex_wood)
-	# trilhos de metal
-	for side: int in [-1, 1]:
-		var inner := -0.5 if side < 0 else 4.5
-		var outer := inner + 0.12 * side
-		var rail := PackedVector2Array([_pt(vp, inner, 0.97), _pt(vp, outer, 0.97), _pt(vp, outer, Z_BOTTOM), _pt(vp, inner, Z_BOTTOM)])
-		var far_c := Color(0.25, 0.24, 0.23, 0.0)
-		var near_c := Color(0.36, 0.34, 0.32, 0.98)
-		draw_polygon(rail, PackedColorArray([far_c, far_c, near_c, near_c]))
-		var hl_a := Color(0.85, 0.8, 0.72, 0.0)
-		var hl_b := Color(0.95, 0.9, 0.8, 0.75)
-		draw_polygon(PackedVector2Array([_pt(vp, inner + 0.02 * side, 0.97), _pt(vp, inner + 0.045 * side, 0.97),
-			_pt(vp, inner + 0.045 * side, Z_BOTTOM), _pt(vp, inner + 0.02 * side, Z_BOTTOM)]),
-			PackedColorArray([hl_a, hl_a, hl_b, hl_b]))
-	# barra de metal da linha de acerto
-	var y := _hit_y(vp)
-	draw_line(Vector2(_x(vp, -0.62, 0.0), y + 3), Vector2(_x(vp, 4.62, 0.0), y + 3), Color(0, 0, 0, 0.6), 8.0)
-	draw_line(Vector2(_x(vp, -0.62, 0.0), y), Vector2(_x(vp, 4.62, 0.0), y), Color(0.55, 0.52, 0.48), 5.0)
-	draw_line(Vector2(_x(vp, -0.62, 0.0), y - 2), Vector2(_x(vp, 4.62, 0.0), y - 2), Color(0.92, 0.88, 0.8, 0.8), 1.5)
+	# A mesa é a arte pronta (art/ui/mesa.png), parada: sem tremer, sem emendas.
+	if tex_mesa == null:
+		return
+	var tint := Color(1.12, 0.95, 0.82) if sp_active else Color(1, 1, 1)
+	draw_texture_rect(tex_mesa, _mesa_rect(vp), false, tint)
 
 
 func _draw_beats(vp: Vector2) -> void:
+	# Só o início de cada compasso, bem discreto: a arte já tem os trastes fixos.
 	var first := maxi(0, beat_index - 2)
 	for i in range(first, beats.size()):
+		if i % 4 != 0:
+			continue
 		var z := _z(beats[i])
-		if z < Z_BOTTOM:
+		if z < 0.0:
 			continue
 		if z > 1.0:
 			break
-		var strong := i % 4 == 0
-		var a := (1.0 - z) * (0.28 if strong else 0.1) * _wood_alpha(z)
-		draw_line(_pt(vp, -0.5, z), _pt(vp, 4.5, z), Color(0.93, 0.89, 0.81, a), 3.0 if strong else 1.5)
-		if strong:  # parafusos nos trilhos
-			for lane: float in [-0.56, 4.56]:
-				draw_circle(_pt(vp, lane, z), 3.0 * _scale(z), Color(0.85, 0.8, 0.72, 0.8 * (1.0 - z)))
+		var a := (1.0 - z) * 0.16 * _wood_alpha(z)
+		draw_line(_pt(vp, -0.5, z), _pt(vp, 4.5, z), Color(1.0, 0.9, 0.7, a), 2.0)
 
 
 ## Multiplicador pintado na madeira, logo atrás dos alvos.
@@ -1477,27 +1499,34 @@ func _draw_mult_paint(_vp: Vector2) -> void:
 	pass  # o multiplicador agora fica só no placar (canto superior esquerdo)
 
 
+## Largura do corpo do botão na arte (art/notes/*.png, quadro de 240x150).
+const NOTE_ART_W := 196.0
+
+
+## Desenha um botão da arte com o centro do corpo em p e largura w na tela.
+func _note_sprite(key: String, p: Vector2, w: float, tint := Color(1, 1, 1)) -> bool:
+	var tex: Texture2D = tex_note.get(key)
+	if tex == null:
+		return false
+	var ts := tex.get_size() * (w / NOTE_ART_W)
+	draw_texture_rect(tex, Rect2(p - ts / 2.0, ts), false, tint)
+	return true
+
+
 func _draw_targets(vp: Vector2) -> void:
 	var hy := _hit_y(vp)
-	var r := _lw(vp) * 0.40
+	var w := _lw(vp) * 0.86
 	for lane in 5:
-		var c: Color = LANE_COLORS[lane]
 		var center := Vector2(_x(vp, lane, 0.0), hy)
 		var pressed := lane_presses[lane] > 0
-		var rr := r * (0.93 if pressed else 1.0)
-		_ellipse(self, center + Vector2(0, 7), rr, Color(0, 0, 0, 0.55))
-		_ellipse(self, center + Vector2(0, 4), rr, Color(0.16, 0.15, 0.14))      # espessura do aro
-		_ellipse(self, center, rr, Color(0.42, 0.4, 0.37))                       # aro de metal
-		_ellipse(self, center - Vector2(0, 1.5), rr * 0.93, Color(0.62, 0.59, 0.54))
-		_ellipse(self, center, rr * 0.82, c.darkened(0.15))                       # anel colorido
-		_ellipse(self, center, rr * 0.66, Color(0.12, 0.11, 0.1))                 # fundo
-		if sp_active:
-			_ellipse(self, center, rr * 0.66, Color(0.5, 0.18, 0.05, 0.6 + 0.3 * beat_pulse))  # em brasa
-		if pressed:
-			_ellipse(self, center, rr * 0.62, Color(c, 0.9))
-			_ellipse(self, center - Vector2(0, rr * 0.08), rr * 0.3, Color(1, 1, 1, 0.55))
-		else:
-			_ellipse(self, center, rr * 0.3, Color(c, 0.25))
+		if pressed:  # apertado: o botão acende
+			_note_sprite("nota_brilho_%d" % lane, center, w * 0.97)
+		else:        # parado: o mesmo botão, apagado, para não confundir com as notas
+			var tint := Color(0.5, 0.47, 0.44, 0.92)
+			if sp_active:
+				tint = Color(0.75, 0.55, 0.4, 0.95).lerp(Color(1, 0.8, 0.6), 0.3 * beat_pulse)
+			if not _note_sprite("nota_%d" % lane, center, w, tint):
+				_ellipse(self, center, w * 0.46, Color(LANE_COLORS[lane], 0.5))
 
 
 func _draw_notes(vp: Vector2) -> void:
@@ -1508,29 +1537,33 @@ func _draw_notes(vp: Vector2) -> void:
 		if notes[i].time - current_t > lookahead:
 			break
 		last = i
-	# de trás para a frente: as notas mais próximas ficam por cima
+	# 1º todas as linhas de sustain, 2º as teclas: nenhuma linha passa por cima de tecla.
 	for i in range(last, start - 1, -1):
 		var n := notes[i]
-		if n.hit:
-			continue
-		_draw_note(vp, n, lw)
+		if not n.hit and not n.holding:
+			_draw_note(vp, n, lw, true, false)
 	for n in holding:
-		_draw_note(vp, n, lw)
+		_draw_note(vp, n, lw, true, false)
+	# teclas de trás para a frente: as mais próximas ficam por cima
+	for i in range(last, start - 1, -1):
+		var n := notes[i]
+		if not n.hit:
+			_draw_note(vp, n, lw, false, true)
 
 
-func _draw_note(vp: Vector2, n: ChartNote, lw: float) -> void:
+func _draw_note(vp: Vector2, n: ChartNote, lw: float, tail := true, head := true) -> void:
 	var c: Color = OPEN_COLOR if n.lane == 5 else LANE_COLORS[n.lane]
 	if n.missed:
 		c = c.darkened(0.65)
 		c.a = 0.45
 	var z_head := _z(n.time)
-	if n.is_sustain():
+	if tail and n.is_sustain():
 		var z0 := 0.0 if n.holding else z_head
 		z0 = maxf(z0, Z_BOTTOM)
 		var z1 := minf(_z(n.end_time), 1.0)
 		if z1 > z0:
 			_draw_tail(vp, n.lane, z0, z1, c, lw, n.holding)
-	if not n.hit and z_head >= Z_BOTTOM and z_head <= 1.0:
+	if head and not n.hit and z_head >= Z_BOTTOM and z_head <= 1.0:
 		_draw_head(vp, n, z_head, c, lw)
 
 
@@ -1575,46 +1608,49 @@ func _draw_tail(vp: Vector2, lane: int, z0: float, z1: float, c: Color, lw: floa
 func _draw_head(vp: Vector2, n: ChartNote, z: float, c: Color, lw: float) -> void:
 	var s := _scale(z)
 	var fade := clampf((1.0 - z) / 0.15, 0.0, 1.0)
-	if n.lane == 5:  # nota aberta: barra de metal roxa
+	if n.lane == 5:  # nota aberta: barra roxa atravessando as 5 pistas
+		var okey: String = ["aberta", "aberta_hopo", "aberta_tap"][clampi(n.kind, 0, 2)]
+		var otex: Texture2D = tex_note.get(okey)
+		var pc := _pt(vp, 2.0, z)
+		if otex:
+			var bw := _lw(vp) * s * 4.9          # largura do tubo (640 px na arte)
+			var k := bw / 640.0
+			var ts := Vector2(otex.get_width() * k, otex.get_height() * k * 0.55)  # achatada pela perspectiva
+			var ot := Color(1, 1, 1, fade * c.a)
+			if n.missed:
+				ot = Color(0.35, 0.33, 0.32, 0.45 * fade)
+			elif sp_active:
+				ot = Color(0.6, 1.0, 1.0, fade)
+			draw_texture_rect(otex, Rect2(pc - ts / 2.0, ts), false, ot)
+			return
 		var y := _y(vp, z)
 		var x0 := _x(vp, -0.4, z)
 		var x1 := _x(vp, 4.4, z)
-		draw_line(Vector2(x0, y + 6 * s), Vector2(x1, y + 6 * s), Color(0, 0, 0, 0.5 * fade), 18.0 * s, true)
 		draw_line(Vector2(x0, y), Vector2(x1, y), Color(c, c.a * fade), 16.0 * s, true)
-		draw_line(Vector2(x0, y - 4 * s), Vector2(x1, y - 4 * s), Color(0.95, 0.92, 0.85, 0.55 * fade * c.a), 4.0 * s, true)
 		return
 	var p := _pt(vp, float(n.lane), z)
-	var r := lw * 0.37 * s
 	var star := n.phrase >= 0 and not phrase_failed.has(n.phrase) and not n.missed
-	var ring := c
-	if star:
-		ring = Global.C_GOLD
-	var metal := Color(0.8, 0.77, 0.72)
-	var metal_hi := Color(0.95, 0.92, 0.86)
-	if n.kind == 1:      # HOPO: tampa clara e brilhante, um pouco menor
-		metal = Color(0.98, 0.95, 0.88)
-		metal_hi = Color(1, 1, 1)
-		r *= 0.9
-	elif n.kind == 2:    # tap: tampa escura, miolo colorido aceso
-		metal = Color(0.13, 0.11, 0.1)
-		metal_hi = Color(0.22, 0.19, 0.17)
-	if n.missed:
-		metal = metal.darkened(0.6)
-		metal_hi = metal_hi.darkened(0.6)
-	var a := fade * c.a
-	_ellipse(self, p + Vector2(0, r * 0.3), r, Color(0, 0, 0, 0.5 * a))              # sombra
-	_ellipse(self, p + Vector2(0, r * 0.14), r, Color(ring.darkened(0.55), a))        # espessura
-	_ellipse(self, p, r, Color(ring, a))                                               # anel colorido
-	_ellipse(self, p, r * 0.7, Color(metal, a))                                        # tampa de metal
-	_ellipse(self, p - Vector2(0, r * 0.07), r * 0.6, Color(metal_hi, a))
-	if star:
-		draw_set_transform(p - Vector2(0, r * 0.07), sin(time_alive * 3.0) * 0.3, Vector2(1.0, SQUASH))
-		draw_colored_polygon(_star_points(Vector2.ZERO, r * 0.5, r * 0.22), Color(c, a))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	# arte: normal, estrela (frase de especial) ou ciano (especial ligado).
+	# HOPO usa a versão acesa (tampa brilhando); tap usa a acesa, menor e escurecida na borda.
+	# tap: anel com raio (sempre a arte de tap); HOPO: tampa brilhante; ciano no especial; estrela na frase.
+	var key := ""
+	if n.kind == 2:
+		key = "tap_%d" % n.lane
+	elif sp_active and not n.missed:
+		key = "nota_ciano_brilho" if n.kind == 1 else "nota_ciano"
+	elif star:
+		key = ("estrela_brilho_%d" if n.kind == 1 else "estrela_%d") % n.lane
 	else:
-		var core := c.lightened(0.35) if n.kind == 2 else c.darkened(0.1)
-		_ellipse(self, p - Vector2(0, r * 0.07), r * (0.34 if n.kind == 2 else 0.24), Color(core, a))  # miolo
-	_ellipse(self, p - Vector2(r * 0.28, r * 0.32), r * 0.13, Color(1, 1, 1, 0.7 * a)) # reflexo
+		key = ("hopo_%d" if n.kind == 1 else "nota_%d") % n.lane
+	var w := lw * 0.86 * s
+	var tint := Color(1, 1, 1, fade)
+	if n.kind == 2 and sp_active and not n.missed:
+		tint = Color(0.6, 1.0, 1.0, fade)
+	if n.missed:
+		tint = Color(0.35, 0.33, 0.32, 0.45 * fade)
+	if _note_sprite(key, p, w, tint):
+		return
+	_ellipse(self, p, lw * 0.37 * s, Color(c, fade))  # sem arte: círculo simples
 
 
 # ================================================================ desenho: brilho (camada aditiva)
@@ -1704,40 +1740,33 @@ func _draw_hud() -> void:
 	_shadow_text(Vector2(22, 72), str(int(round(display_score))), 58, cream)
 	var sn := _stars_now()
 	for i in 5:
-		var c := Vector2(34 + i * 28, 100)
-		var pts := _star_points(c, 12.0, 5.2)
+		var key := "vazia"
 		if i < int(sn.x):
-			hud.draw_colored_polygon(pts, Global.C_GOLD)
-		else:
-			hud.draw_colored_polygon(pts, Color(1, 1, 1, 0.12))
-			if i == int(sn.x) and sn.y > 0.05:
-				hud.draw_colored_polygon(_star_points(c, 12.0 * sn.y, 5.2 * sn.y), Color(Global.C_GOLD, 0.6))
+			key = "especial" if int(sn.x) >= 5 else "cheia"
+		elif i == int(sn.x) and sn.y >= 0.5:
+			key = "meia"
+		_hud_tex(tex_star[key], Vector2(34 + i * 28, 100), 27.0 / 110.0)
 	# sequência para o próximo multiplicador (10 marquinhas)
 	var base := _base_mult()
 	if base < 4:
 		var filled := combo % 10
 		for i in 10:
 			hud.draw_rect(Rect2(24 + i * 14, 120, 10, 6), Color(Global.C_AMBER, 0.95 if i < filled else 0.18))
-	# selo do multiplicador: pequeno, ao lado da barrinha, com um leve pulo ao subir
-	if not sp_active:
-		var mult := _multiplier()
-		var mc: Color = Global.C_CREAM if mult <= 1 else (Global.C_GOLD if mult >= 4 else Global.C_AMBER)
-		var ms := 1.0 + mult_pop * 0.35
-		var mpos := Vector2(178, 128) if base < 4 else Vector2(24, 128)
-		hud.draw_set_transform(mpos + Vector2(26, -8), 0.0, Vector2(ms, ms))
-		hud.draw_rect(Rect2(-26, -17, 52, 32), Color(0.1, 0.07, 0.05, 0.85))
-		hud.draw_rect(Rect2(-26, -17, 52, 32), Color(mc, 0.55 if mult <= 1 else 0.95), false, 2.0)
-		hud.draw_string(big_font, Vector2(-26, 9), "x%d" % mult, HORIZONTAL_ALIGNMENT_CENTER, 52, 24,
-			Color(mc, 0.5 if mult <= 1 else 1.0))
-		hud.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	if sp_active:
-		var chip := Rect2(20, 134, 220, 38)
-		hud.draw_rect(chip, Color(0.1, 0.07, 0.05, 0.85))
-		hud.draw_rect(chip, Color(Global.C_FIRE, 0.9), false, 2.0)
-		hud.draw_string(big_font, Vector2(chip.position.x + 12, chip.position.y + 30), "x%d" % _multiplier(),
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Global.C_FIRE)
-		hud.draw_string(font, Vector2(chip.position.x + 64, chip.position.y + 27), "pontos em dobro",
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 20, cream)
+	# selo do multiplicador (arte): pequeno, ao lado da barrinha, com um leve pulo ao subir
+	var mult := _multiplier()
+	var ms := 1.0 + mult_pop * 0.35
+	var mpos := Vector2(206, 122) if base < 4 else Vector2(54, 150)
+	if sp_active and mult == 8 and tex_mult.get(8):
+		_hud_tex(tex_mult[8], mpos + Vector2(4, 8), 0.34 * ms)
+	elif sp_active:
+		# x2/x4/x6 no especial: moldura com o número em fogo
+		_hud_tex(tex_mult[0], mpos + Vector2(0, 6), 0.3 * ms)
+		hud.draw_string(big_font, mpos + Vector2(-33, 17), "x%d" % mult, HORIZONTAL_ALIGNMENT_CENTER, 66, 28, Global.C_FIRE)
+	elif tex_mult.get(mult):
+		_hud_tex(tex_mult[mult], mpos, 0.3 * ms)
+	if sp_active and mult != 8:  # o selo x8 já traz a faixa "pontos em dobro"
+		hud.draw_string(font, mpos + Vector2(44, 14), "pontos em dobro", HORIZONTAL_ALIGNMENT_LEFT, -1, 18,
+			Color(Global.C_FIRE, 0.7 + 0.3 * sin(time_alive * 6.0)))
 	if combo >= 10:
 		_shadow_text(Vector2(vp.x * 0.5, 70), "%d" % combo, 40, cream, true)
 		hud.draw_string(font, Vector2(0, 96), "SEGUIDAS", HORIZONTAL_ALIGNMENT_CENTER, vp.x, 18, Global.C_MUTED)
@@ -1764,13 +1793,13 @@ func _draw_hud() -> void:
 
 	# julgamento: aparece grande, encolhe e sobe, com os pontos embaixo
 	if judgement_age < 0.6:
-		# no alto da tela, longe das notas e da linha de acerto (não atrapalha a leitura)
+		# ao lado da mesa (esquerda), fora do caminho das notas
 		var pop := 1.0 + 0.25 * exp(-judgement_age * 14.0)
 		var a := clampf((0.6 - judgement_age) * 4.0, 0.0, 1.0)
-		var jy := 132.0
-		_text_scaled(Vector2(vp.x * 0.5, jy), judgement, 38, Color(judgement_color, a), pop)
+		var jp := _side_anchor(vp, true)
+		_text_scaled(jp, judgement, 32, Color(judgement_color, a), pop)
 		if last_points > 0 and judgement != "ERROU":
-			_text_scaled(Vector2(vp.x * 0.5, jy + 30), "+%d" % last_points, 22, Color(Global.C_AMBER, a), 1.0)
+			_text_scaled(jp + Vector2(0, 28), "+%d" % last_points, 20, Color(Global.C_AMBER, a), 1.0)
 
 	if banner_age < 1.6:
 		_draw_banner(vp)
@@ -1794,16 +1823,40 @@ func _draw_hud() -> void:
 			Color(Global.C_MUTED, intro_a))
 
 
+## Ponto ao lado da mesa (esquerda: julgamento; direita: avisos), na altura do fundo da pista,
+## onde ela ainda é estreita: o texto fica no palco, nunca em cima das notas.
+func _side_anchor(vp: Vector2, left: bool) -> Vector2:
+	var y := vp.y * (0.17 if _is_landscape(vp) else 0.19)
+	var half := _half_width_at(vp, y)
+	var zone := vp.x * 0.5 - half  # largura livre de cada lado
+	var x := zone * 0.5 if left else vp.x - zone * 0.5
+	return Vector2(x, y)
+
+
+func _side_width(vp: Vector2) -> float:
+	var y := vp.y * (0.17 if _is_landscape(vp) else 0.19)
+	return clampf(vp.x * 0.5 - _half_width_at(vp, y) - 16.0, 150.0, 320.0)
+
+
+## Meia-largura da mesa (bordas) na altura y da tela.
+func _half_width_at(vp: Vector2, y: float) -> float:
+	var top := _top_y(vp)
+	var hit := _hit_y(vp)
+	var s_min := _scale(1.0)
+	var s := s_min + clampf((y - top) / (hit - top), 0.0, 1.0) * (1.0 - s_min)
+	return 2.6 * _lw(vp) * s
+
+
 ## Faixa de papel: "ESPECIAL!" em papel escuro rasgado; os outros avisos em etiqueta creme.
 func _draw_banner(vp: Vector2) -> void:
 	var a := clampf((1.6 - banner_age) * 3.0, 0.0, 1.0)
 	var special := banner.begins_with("ESPECIAL")
 	var pop := 1.0 + (0.5 if special else 0.15) * exp(-banner_age * 12.0)
 	var bad := banner.begins_with("O PÚBLICO") or banner.begins_with("CONEX") or banner.begins_with("SEU AMIGO")
-	# avisos comuns ficam pequenos no alto, longe das notas; só o ESPECIAL ganha destaque
-	var center := Vector2(vp.x * 0.5, vp.y * 0.24 if special else maxf(vp.y * 0.155, 212.0))
-	var w := minf(vp.x * 0.92, 680.0) if special else minf(vp.x * 0.52, 380.0)
-	var h := 120.0 if special else 54.0
+	# avisos ficam ao lado da mesa (direita), fora do caminho das notas
+	var center := _side_anchor(vp, false)
+	var w := _side_width(vp)
+	var h := 88.0 if special else 50.0
 	hud.draw_set_transform(center, deg_to_rad(-4.0 if special else -2.0), Vector2(pop, pop))
 	var paper_col := Color(0.2, 0.15, 0.12, a) if special else Color(1, 1, 1, a)
 	if bad:
@@ -1811,12 +1864,15 @@ func _draw_banner(vp: Vector2) -> void:
 	if tex_paper:
 		hud.draw_texture_rect(tex_paper, Rect2(-w / 2, -h / 2, w, h), false, paper_col)
 	var ink := Global.C_INK if not (special or bad) else Global.C_CREAM
-	var fs := 64 if special else 28
+	var fs := 44 if special else 26
 	var tw := big_font.get_string_size(banner, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	var ty := 8.0 if special else 10.0
+	while tw > w - 20.0 and fs > 14:  # encolhe a fonte até caber na etiqueta
+		fs -= 2
+		tw = big_font.get_string_size(banner, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var ty := 4.0 if special else 9.0
 	if special:
 		hud.draw_string(big_font, Vector2(-tw / 2, ty), banner, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(Global.C_AMBER, a))
-		hud.draw_string(font, Vector2(-w / 2, ty + 34), "plateia em êxtase", HORIZONTAL_ALIGNMENT_CENTER, w, 24, Color(Global.C_CREAM, a))
+		hud.draw_string(font, Vector2(-w / 2, ty + 26), "plateia em êxtase", HORIZONTAL_ALIGNMENT_CENTER, w, 18, Color(Global.C_CREAM, a))
 	else:
 		hud.draw_string(big_font, Vector2(-tw / 2, ty), banner, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(ink, a))
 	hud.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -1839,63 +1895,78 @@ func _star_points(c: Vector2, r_out: float, r_in: float) -> PackedVector2Array:
 	return pts
 
 
-## Termômetro do show: pílula fina, vermelho embaixo, amarelo no meio, verde em cima, com bolinha.
+## Termômetro do show (arte em 8 estágios): 1 crítico ... 7 excelente; 8 = especial ativo.
 func _draw_meter(vp: Vector2) -> void:
 	var land := _is_landscape(vp)
-	var x := 40.0 if land else 22.0
-	var w := 18.0
-	var top := vp.y * (0.25 if land else 0.585)
-	var bottom := vp.y * (0.80 if land else 0.78)
-	var h := bottom - top
-	hud.draw_string(big_font, Vector2(x - 10, top - 14), "SHOW", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Global.C_CREAM)
-	hud.draw_rect(Rect2(x - 5, top - 5, w + 10, h + 10), Color(0.08, 0.06, 0.05, 0.85))
-	hud.draw_rect(Rect2(x - 5, top - 5, w + 10, h + 10), Global.C_LEATHER_LINE, false, 2.0)
-	var red := Color("#C8321F")
-	var yel := Color("#E8B030")
-	var grn := Color("#4FA84A")
-	var mid := top + h * 0.5
-	hud.draw_polygon(PackedVector2Array([Vector2(x, top), Vector2(x + w, top), Vector2(x + w, mid), Vector2(x, mid)]),
-		PackedColorArray([grn, grn, yel, yel]))
-	hud.draw_polygon(PackedVector2Array([Vector2(x, mid), Vector2(x + w, mid), Vector2(x + w, bottom), Vector2(x, bottom)]),
-		PackedColorArray([yel, yel, red, red]))
-	hud.draw_rect(Rect2(x, top, w, h * (1.0 - meter)), Color(0, 0, 0, 0.55))  # escurece acima do nível
-	var my := bottom - h * meter
+	# retrato: no vão à esquerda entre o guitarrista e a pista (abaixo dele a pista ocupa a largura toda)
+	var top := vp.y * (0.25 if land else 0.425)
+	var bottom := vp.y * (0.80 if land else 0.555)
+	var h := minf(bottom - top, 230.0)
+	var stage := clampi(int(meter * 7.0), 0, 6)
+	if sp_active:
+		stage = 7
+	var tex: Texture2D = tex_meter[stage] if stage < tex_meter.size() else null
 	var pulse := 0.5 + 0.5 * sin(time_alive * 12.0)
-	var dot := Color(1, 0.97, 0.88)
-	if meter < 0.25:
-		dot = Color(1, 0.35 + 0.6 * pulse, 0.3 + 0.6 * pulse)
-	hud.draw_circle(Vector2(x + w / 2, my), 11.0, Color(0, 0, 0, 0.6))
-	hud.draw_circle(Vector2(x + w / 2, my), 8.0, dot)
+	if tex:
+		var k := h / 293.0
+		var ts := tex.get_size() * k
+		# a base do mostrador (onde fica o ponteiro) encosta na borda esquerda
+		var pos := Vector2(6.0 if not land else 18.0, (top + bottom) * 0.5 - h * 0.5)
+		if stage == 7:
+			pos.x -= (ts.x - 173.0 * k) * 0.45  # o brilho elétrico é mais largo
+			pos.y -= (ts.y - h) * 0.5
+		var tint := Color(1, 1, 1)
+		if meter < 0.25 and not sp_active:
+			tint = Color(1, 0.75 + 0.25 * pulse, 0.75 + 0.25 * pulse)
+		hud.draw_texture_rect(tex, Rect2(pos, ts), false, tint)
 	if meter < 0.25 and (state == State.PLAYING or state == State.COUNTDOWN):
 		var a := 0.12 + 0.18 * pulse
 		hud.draw_rect(Rect2(0, 0, 18, vp.y), Color(1, 0, 0, a))
 		hud.draw_rect(Rect2(vp.x - 18, 0, 18, vp.y), Color(1, 0, 0, a))
-		hud.draw_string(big_font, Vector2(0, vp.y * (0.2 if land else 0.22)), "O PÚBLICO ESTÁ VAIANDO!",
-			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 32, Color(1, 0.4, 0.3, 0.6 + 0.4 * pulse))
+		var vpos := _side_anchor(vp, true) + Vector2(0, 70)
+		var vw := _side_width(vp)
+		hud.draw_string(big_font, Vector2(vpos.x - vw / 2, vpos.y), "O PÚBLICO",
+			HORIZONTAL_ALIGNMENT_CENTER, vw, 24, Color(1, 0.4, 0.3, 0.6 + 0.4 * pulse))
+		hud.draw_string(big_font, Vector2(vpos.x - vw / 2, vpos.y + 26), "ESTÁ VAIANDO!",
+			HORIZONTAL_ALIGNMENT_CENTER, vw, 24, Color(1, 0.4, 0.3, 0.6 + 0.4 * pulse))
 
 
+## Desenha uma textura do placar centrada em c, na escala k.
+func _hud_tex(tex: Texture2D, c: Vector2, k: float, tint := Color(1, 1, 1)) -> void:
+	if tex == null:
+		return
+	var ts := tex.get_size() * k
+	hud.draw_texture_rect(tex, Rect2(c - ts / 2.0, ts), false, tint)
+
+
+## Botão do raio (arte em 8 estágios): 1..6 carregando, 7 pronto, 8 ativado.
 func _draw_special_button(vp: Vector2) -> void:
 	var c := _special_center(vp)
 	var r := _special_radius(vp)
 	var is_ready := sp_energy >= 0.5 and not sp_active
 	var pulse := 0.5 + 0.5 * sin(time_alive * 8.0)
-	hud.draw_circle(c + Vector2(0, 4), r, Color(0, 0, 0, 0.5))
-	hud.draw_circle(c, r, Color(0.13, 0.1, 0.08, 0.92))
+	var stage := 0
 	if sp_active:
-		hud.draw_circle(c, r, Color(Global.C_FIRE, 0.45 + 0.2 * pulse))
+		stage = 7
 	elif is_ready:
-		hud.draw_circle(c, r, Color(Global.C_AMBER, 0.18 + 0.25 * pulse))
-	hud.draw_arc(c, r, 0.0, TAU, 48, Color(0.45, 0.42, 0.38), 6.0, true)   # aro de metal
-	if sp_energy > 0.0:
-		hud.draw_arc(c, r, -PI / 2.0, -PI / 2.0 + TAU * sp_energy, 48,
-			Global.C_FIRE if sp_active else Global.C_AMBER, 6.0, true)
-	var k := r / 56.0
-	var bolt := PackedVector2Array([c + Vector2(6, -30) * k, c + Vector2(-16, 4) * k, c + Vector2(-2, 4) * k,
-		c + Vector2(-8, 30) * k, c + Vector2(16, -6) * k, c + Vector2(2, -6) * k])
-	hud.draw_colored_polygon(bolt, Color(Global.C_AMBER if (is_ready or sp_active) else Global.C_MUTED,
-		1.0 if (is_ready or sp_active) else 0.45))
+		stage = 6
+	else:
+		var e := sp_energy / 0.5  # o especial fica pronto com meia barra
+		for t: float in [0.15, 0.30, 0.50, 0.65, 0.80]:
+			if e >= t:
+				stage += 1
+	var tex: Texture2D = tex_raio[stage] if stage < tex_raio.size() else null
+	if tex == null:
+		return
+	var k := (r * 2.3) / 238.0  # 238 px = diâmetro do aro na arte
 	if is_ready:
-		hud.draw_string(big_font, Vector2(c.x - 70, c.y + r + 26), "TOQUE!", HORIZONTAL_ALIGNMENT_CENTER, 140, 22, Global.C_AMBER)
+		k *= 1.0 + 0.05 * pulse
+	elif sp_active:
+		k *= 1.0 + 0.04 * sin(time_alive * 14.0)
+	_hud_tex(tex, c, k)
+	if is_ready:
+		hud.draw_string(big_font, Vector2(c.x - 70, c.y + r + 34), "TOQUE!", HORIZONTAL_ALIGNMENT_CENTER, 140, 22,
+			Color(Global.C_AMBER, 0.6 + 0.4 * pulse))
 
 
 ## Cartão do amigo na partida contra amigo.

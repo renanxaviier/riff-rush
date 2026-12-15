@@ -1,6 +1,7 @@
 class_name SongSync
 extends Node
-## Baixa as músicas do PC (ferramentas/servidor_celular.py) para user://songs.
+## Baixa músicas de um servidor de músicas (ferramentas/servidor_celular.py rodando no PC
+## de quem tem as músicas) para user://songs. O jogador escolhe quais baixar.
 ## Só baixa o que é novo ou mudou (compara o tamanho de cada arquivo).
 
 signal status(text: String, frac: float)
@@ -61,26 +62,64 @@ static func normalize(h: String) -> String:
 	return s
 
 
-func sync(host_in: String) -> void:
+## Lista as músicas do servidor, marcando o que o aparelho já tem.
+## Devolve {ok, text, songs:[{dir, name, artist, size, state}]}; state: "nova", "tem" ou "atualizar".
+func fetch_list(host_in: String) -> Dictionary:
+	var host := normalize(host_in)
+	if host == "":
+		return {"ok": false, "text": "Digite o endereço do servidor ou toque em Procurar.", "songs": []}
+	if _busy:
+		return {"ok": false, "text": "Já tem um download em andamento.", "songs": []}
+	var data = await _get_index(host)
+	if typeof(data) != TYPE_DICTIONARY:
+		return {"ok": false, "text": String(data), "songs": []}
+	var out: Array = []
+	for song in data["songs"]:
+		var dir_name := String(song.get("dir", ""))
+		if dir_name == "" or ".." in dir_name:
+			continue
+		var missing := 0
+		var have_any := false
+		for f in song.get("files", []):
+			var local := "user://songs".path_join(dir_name).path_join(String(f.get("name", "")))
+			if FileAccess.file_exists(local):
+				have_any = true
+				var fh := FileAccess.open(local, FileAccess.READ)
+				if fh and fh.get_length() == int(f.get("size", 0)):
+					continue
+			missing += 1
+		var state := "tem" if missing == 0 else ("atualizar" if have_any else "nova")
+		out.append({"dir": dir_name, "name": String(song.get("name", dir_name)),
+			"artist": String(song.get("artist", "")), "size": int(song.get("size", 0)), "state": state})
+	return {"ok": true, "text": "", "songs": out}
+
+
+func _get_index(host: String) -> Variant:
+	_http.download_file = ""
+	if _http.request("http://%s/musicas.json" % host) != OK:
+		return "Endereço inválido."
+	var res: Array = await _http.request_completed
+	if int(res[0]) != HTTPRequest.RESULT_SUCCESS or int(res[1]) != 200:
+		return "Não achei o servidor em %s.\nO servidor de músicas está aberto no PC?" % host
+	var data = JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8())
+	if typeof(data) != TYPE_DICTIONARY or not data.has("songs"):
+		return "Resposta estranha do servidor."
+	return data
+
+
+## Baixa as músicas escolhidas (pastas em `only`); vazio = todas.
+func sync(host_in: String, only: Array = []) -> void:
 	if _busy:
 		return
 	var host := normalize(host_in)
 	if host == "":
-		done.emit(false, "Digite o endereço do PC ou toque em Procurar.", 0)
+		done.emit(false, "Digite o endereço do servidor ou toque em Procurar.", 0)
 		return
 	_busy = true
 	status.emit("Conectando em %s..." % host, 0.0)
-	_http.download_file = ""
-	if _http.request("http://%s/musicas.json" % host) != OK:
-		_finish(false, "Endereço inválido.", 0)
-		return
-	var res: Array = await _http.request_completed
-	if int(res[0]) != HTTPRequest.RESULT_SUCCESS or int(res[1]) != 200:
-		_finish(false, "Não achei o PC em %s.\nO servidor_celular está aberto no PC?" % host, 0)
-		return
-	var data = JSON.parse_string((res[3] as PackedByteArray).get_string_from_utf8())
-	if typeof(data) != TYPE_DICTIONARY or not data.has("songs"):
-		_finish(false, "Resposta estranha do PC.", 0)
+	var data = await _get_index(host)
+	if typeof(data) != TYPE_DICTIONARY:
+		_finish(false, String(data), 0)
 		return
 
 	# o que falta no celular?
@@ -90,6 +129,8 @@ func sync(host_in: String) -> void:
 	for song in data["songs"]:
 		var dir_name := String(song.get("dir", ""))
 		if dir_name == "" or ".." in dir_name:
+			continue
+		if not only.is_empty() and not only.has(dir_name):
 			continue
 		var local_dir := "user://songs".path_join(dir_name)
 		var had_chart := FileAccess.file_exists(local_dir.path_join("notes.chart"))
@@ -111,7 +152,7 @@ func sync(host_in: String) -> void:
 				new_dirs[dir_name] = true
 
 	if queue.is_empty():
-		_finish(true, "Tudo em dia: o celular já tem as %d músicas do PC." % data["songs"].size(), 0)
+		_finish(true, "Tudo em dia: você já tem essas músicas.", 0)
 		return
 
 	_done_bytes = 0

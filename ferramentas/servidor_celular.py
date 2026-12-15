@@ -48,8 +48,39 @@ def song_index():
                 st = os.stat(os.path.join(full, f))
                 files.append({"name": f, "size": st.st_size, "mtime": int(st.st_mtime)})
         if any(x["name"].lower().endswith(".chart") for x in files):
-            out.append({"dir": d, "files": files})
+            name, artist = song_meta(full, d)
+            out.append({"dir": d, "name": name, "artist": artist,
+                        "size": sum(x["size"] for x in files), "files": files})
     return out
+
+
+def song_meta(folder, fallback):
+    """Nome e artista da música (song.ini ou cabeçalho do notes.chart)."""
+    name, artist = "", ""
+    ini = os.path.join(folder, "song.ini")
+    if os.path.isfile(ini):
+        with open(ini, encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                k, _, v = line.partition("=")
+                k = k.strip().lower()
+                if k == "name" and not name:
+                    name = v.strip()
+                elif k == "artist" and not artist:
+                    artist = v.strip()
+    chart = os.path.join(folder, "notes.chart")
+    if (not name or not artist) and os.path.isfile(chart):
+        with open(chart, encoding="utf-8", errors="ignore") as fh:
+            for i, line in enumerate(fh):
+                if i > 40:
+                    break
+                k, _, v = line.partition("=")
+                k = k.strip().lower()
+                v = v.strip().strip('"')
+                if k == "name" and not name:
+                    name = v
+                elif k == "artist" and not artist:
+                    artist = v
+    return (name or fallback), artist
 
 
 def local_ips():

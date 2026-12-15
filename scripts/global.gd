@@ -13,6 +13,8 @@ var play_difficulty: String = "Expert"  ## dificuldade realmente usada na partid
 var audio_offset_ms: int = 0
 var note_speed: float = 1.0
 var landscape := false        ## tela deitada
+var account: Node  ## conta na nuvem (opcional)
+var reopen_settings := false  ## menu remontado ao girar: reabrir os ajustes
 var character := "may"        ## personagem escolhido
 var show_character := true    ## personagem no palco durante a música
 var fx_light := false         ## efeitos leves (celular fraco)
@@ -107,6 +109,8 @@ func _ready() -> void:
 	_setup_fade()
 	_setup_ui_actions()
 	apply_orientation()
+	account = preload("res://scripts/account.gd").new()
+	add_child(account)
 
 
 ## Vertical (720x1280) ou horizontal (1280x720). No Android gira a tela de verdade.

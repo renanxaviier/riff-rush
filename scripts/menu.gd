@@ -3,6 +3,11 @@ extends Control
 ## painel da música escolhida (dificuldade + TOCAR) e janela de ajustes.
 
 var sync_host: LineEdit
+var acct_label: Label
+var acct_button: Button
+var acct_nick_row: HBoxContainer
+var acct_nick: LineEdit
+var ranking_layer: Control
 var sync_button: Button
 var sync_bar: ProgressBar
 var sync_label: Label
@@ -51,6 +56,11 @@ var preview_tween: Tween
 func _ready() -> void:
 	Global.scan_songs()
 	_build()
+	# o celular gira a tela depois que o menu já foi montado: remonta no formato certo
+	get_viewport().size_changed.connect(_on_viewport_resized)
+	if Global.reopen_settings:
+		Global.reopen_settings = false
+		_open_settings.call_deferred()
 	get_tree().on_request_permissions_result.connect(_on_permission_result)
 
 
@@ -250,6 +260,44 @@ class DiffDots extends Control:
 
 # ================================================================ montagem
 
+var built_land := false
+var settings_scroll: ScrollContainer
+var _rebuilding := false
+var _resize_timer: Timer
+var built_w := 0.0
+
+
+func _vp_land() -> bool:
+	var v := get_viewport_rect().size
+	return v.x > v.y
+
+
+## Ao girar, o celular passa por tamanhos intermediários: espera a tela parar de mudar
+## e só então remonta o menu (se a largura ou o formato mudou de verdade).
+## Só a altura mudando (teclado da busca) não remonta.
+func _on_viewport_resized() -> void:
+	_fit_settings()
+	size = get_viewport_rect().size
+	if _rebuilding:
+		return
+	if _resize_timer == null:
+		_resize_timer = Timer.new()
+		_resize_timer.one_shot = true
+		_resize_timer.wait_time = 0.35
+		_resize_timer.timeout.connect(_check_rebuild)
+		add_child(_resize_timer)
+	_resize_timer.start()
+
+
+func _check_rebuild() -> void:
+	var v := get_viewport_rect().size
+	if _vp_land() == built_land and absf(v.x - built_w) < 4.0:
+		return
+	_rebuilding = true
+	Global.reopen_settings = settings_layer != null and settings_layer.visible
+	get_tree().reload_current_scene.call_deferred()
+
+
 func _build() -> void:
 	Global.add_backdrop(self)
 
@@ -265,7 +313,9 @@ func _build() -> void:
 	# deitado: lista à esquerda e a música escolhida numa coluna à direita (com rolagem),
 	# assim o painel e o TOCAR sempre cabem na tela
 	var side: VBoxContainer = null
-	if Global.landscape:
+	built_land = _vp_land()
+	built_w = get_viewport_rect().size.x
+	if built_land:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 22)
 		margin.add_child(row)
@@ -276,13 +326,16 @@ func _build() -> void:
 		side_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		row.add_child(side_scroll)
 		side = VBoxContainer.new()
+		side.custom_minimum_size.x = 540  # sem isso a coluna nasce com largura zero
 		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		side_scroll.add_child(side)
 		side_hint = CenterContainer.new()
 		side_hint.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		side_hint.custom_minimum_size.y = 600
-		side_hint.add_child(Global.make_label("Escolha uma música\nna lista para tocar", 26, Global.C_MUTED, true, true))
+		var hint_label: Label = Global.make_label("Escolha uma música\nna lista para tocar", 26, Global.C_MUTED, true, true)
+		hint_label.custom_minimum_size.x = 480
+		side_hint.add_child(hint_label)
 		side.add_child(side_hint)
 	else:
 		margin.add_child(col)
@@ -478,6 +531,10 @@ func _build_bottom_panel(col: VBoxContainer) -> void:
 	rec_row.add_child(sel_best_label)
 	sel_best = Global.make_label("", 26, Global.C_AMBER, false, false, true)
 	rec_row.add_child(sel_best)
+	var rank_btn: Button = Global.make_button("Ranking", 20, 52)
+	rank_btn.custom_minimum_size.x = 120
+	rank_btn.pressed.connect(_show_ranking)
+	rec_row.add_child(rank_btn)
 
 	var char_row := HBoxContainer.new()
 	char_row.add_theme_constant_override("separation", 12)
@@ -540,7 +597,8 @@ func _build_settings() -> void:
 	# rola quando não cabe na tela (deitado, ou com tudo aberto)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(560, minf(1060.0, get_viewport_rect().size.y - 140.0))
+	settings_scroll = scroll
+	_fit_settings()
 	panel.add_child(scroll)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 14)
@@ -595,11 +653,47 @@ func _build_settings() -> void:
 	joy_row.add_child(reset)
 	box.add_child(joy_row)
 
+	# ---- conta (Supabase + Google): opcional, sem ela o jogo funciona offline
+	box.add_child(Global.make_label("CONTA", 26, Global.C_AMBER, true, false, true))
+	acct_label = Global.make_label("", 20, Global.C_CREAM, true, true)
+	box.add_child(acct_label)
+	acct_nick_row = HBoxContainer.new()
+	acct_nick_row.add_theme_constant_override("separation", 8)
+	acct_nick = LineEdit.new()
+	acct_nick.max_length = 20
+	acct_nick.placeholder_text = "Seu apelido no ranking"
+	acct_nick.custom_minimum_size = Vector2(0, 60)
+	acct_nick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	acct_nick.add_theme_font_size_override("font_size", 22)
+	acct_nick.add_theme_font_override("font", Global.ui_font)
+	acct_nick.add_theme_color_override("font_color", Global.C_CREAM)
+	acct_nick_row.add_child(acct_nick)
+	var nick_save: Button = Global.make_button("Salvar", 22, 60)
+	nick_save.pressed.connect(func():
+		acct_label.text = "Salvando..."
+		var ok: bool = await Global.account.set_nickname(acct_nick.text)
+		acct_label.text = "Apelido salvo!" if ok else "Apelido precisa ter de 2 a 20 letras.")
+	acct_nick_row.add_child(nick_save)
+	box.add_child(acct_nick_row)
+	acct_button = Global.make_button("Entrar com Google", 24, 64, "brick")
+	acct_button.pressed.connect(_account_pressed)
+	box.add_child(acct_button)
+	box.add_child(Global.make_label("A conta guarda só seu apelido, recordes e estrelas. Músicas e charts nunca saem do aparelho.",
+		16, Global.C_MUTED, true, true))
+	Global.account.changed.connect(_refresh_account)
+	Global.account.login_status.connect(func(t: String):
+		if t != "":
+			acct_label.text = t
+		_refresh_account(false))
+	_refresh_account()
+
 	# ---- músicas vindas do PC (servidor_celular no PC, Wi-Fi ou Tailscale)
-	box.add_child(Global.make_label("MÚSICAS DO PC", 26, Global.C_AMBER, true, false, true))
+	box.add_child(Global.make_label("SERVIDOR DE MÚSICAS", 26, Global.C_AMBER, true, false, true))
+	box.add_child(Global.make_label("O Riff Rush não vem com músicas. Quem tem as próprias músicas com chart abre o servidor no PC e escolhe aqui o que baixar.",
+		16, Global.C_MUTED, true, true))
 	sync_host = LineEdit.new()
 	sync_host.text = Global.songs_host
-	sync_host.placeholder_text = "IP do PC, ex.: 192.168.0.10:8000"
+	sync_host.placeholder_text = "Endereço do servidor, ex.: 192.168.0.10:8000"
 	sync_host.custom_minimum_size = Vector2(0, 60)
 	sync_host.add_theme_font_size_override("font_size", 22)
 	sync_host.add_theme_font_override("font", Global.ui_font)
@@ -621,7 +715,7 @@ func _build_settings() -> void:
 	find_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	find_btn.pressed.connect(_sync_discover)
 	sync_row.add_child(find_btn)
-	sync_button = Global.make_button("Baixar músicas", 22, 64, "brick")
+	sync_button = Global.make_button("Escolher músicas", 22, 64, "brick")
 	sync_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sync_button.pressed.connect(_sync_start)
 	sync_row.add_child(sync_button)
@@ -640,7 +734,7 @@ func _build_settings() -> void:
 	sync_bar.add_theme_stylebox_override("background", bar_bg)
 	sync_bar.add_theme_stylebox_override("fill", bar_fg)
 	box.add_child(sync_bar)
-	sync_label = Global.make_label("No PC, abra o servidor_celular e toque em Baixar músicas.",
+	sync_label = Global.make_label("No PC, abra o servidor de músicas e toque em Escolher músicas.",
 		17, Global.C_MUTED, true, true)
 	box.add_child(sync_label)
 	syncer = SongSync.new()
@@ -963,7 +1057,116 @@ func _stop_preview(immediate := false) -> void:
 
 # ================================================================ ajustes
 
+# ================================================================ conta e ranking
+
+func _account_pressed() -> void:
+	var acc = Global.account
+	if acc.logging_in:
+		acc.cancel_login()
+		acct_label.text = "Login cancelado."
+	elif acc.is_logged_in():
+		acc.logout()
+		acct_label.text = "Você saiu da conta. O jogo continua funcionando offline."
+	else:
+		acc.login_google()
+	_refresh_account(false)
+
+
+func _refresh_account(update_label := true) -> void:
+	if acct_button == null:
+		return
+	var acc = Global.account
+	acct_nick_row.visible = acc.is_logged_in() and not acc.logging_in
+	if acc.logging_in:
+		acct_button.text = "Cancelar login"
+	elif acc.is_logged_in():
+		acct_button.text = "Sair da conta"
+		if update_label:
+			acct_label.text = "Conectado como %s" % acc.nickname
+		if not acct_nick.has_focus():
+			acct_nick.text = acc.nickname
+	else:
+		acct_button.text = "Entrar com Google"
+		if update_label:
+			acct_label.text = "Entre para salvar recordes na nuvem e aparecer no ranking."
+
+
+## Ranking da música escolhida na dificuldade escolhida (top 10 da conta Supabase).
+func _show_ranking() -> void:
+	if ranking_layer:
+		ranking_layer.queue_free()
+	ranking_layer = Control.new()
+	ranking_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(ranking_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.7)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.gui_input.connect(func(e: InputEvent):
+		if e is InputEventMouseButton and e.is_pressed():
+			ranking_layer.queue_free())
+	ranking_layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ranking_layer.add_child(center)
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(560, 0)
+	panel.add_theme_stylebox_override("panel", Global.leather_box())
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 8)
+	panel.add_child(col)
+	var song: Dictionary = Global.selected_song
+	col.add_child(Global.make_label("RANKING", 34, Global.C_AMBER, true, false, true))
+	col.add_child(Global.make_label("%s  ·  %s" % [String(song.get("name", "")),
+		String(Global.DIFF_LABELS.get(Global.difficulty, Global.difficulty))], 20, Global.C_MUTED, true, true))
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 4)
+	col.add_child(list)
+	var close: Button = Global.make_button("FECHAR", 24, 60, "brick")
+	close.pressed.connect(func(): ranking_layer.queue_free())
+	col.add_child(close)
+	var acc = Global.account
+	if not acc.is_logged_in():
+		list.add_child(Global.make_label("Entre com Google nos Ajustes para ver e entrar no ranking.", 20, Global.C_CREAM, true, true))
+		return
+	var wait_label: Label = Global.make_label("Carregando...", 20, Global.C_MUTED, true)
+	list.add_child(wait_label)
+	var rows: Array = await acc.ranking(song, Global.difficulty, 10)
+	if not is_instance_valid(list):
+		return
+	wait_label.queue_free()
+	if rows.is_empty():
+		list.add_child(Global.make_label("Ninguém jogou essa ainda. Seja o primeiro!", 20, Global.C_CREAM, true, true))
+		return
+	var pos := 1
+	for row in rows:
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 10)
+		var me: bool = String(row.get("user_id", "")) == acc.user_id
+		var colr: Color = Global.C_AMBER if me else Global.C_CREAM
+		var n: Label = Global.make_label("%d." % pos, 22, Global.C_MUTED)
+		n.custom_minimum_size.x = 40
+		line.add_child(n)
+		var who: Label = Global.make_label(String(row.get("nickname", "?")), 22, colr)
+		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		who.clip_text = true
+		line.add_child(who)
+		line.add_child(Global.make_label("%d/5" % int(row.get("stars", 0)), 18, Global.C_AMBER))
+		line.add_child(Global.make_label(str(int(row.get("score", 0))), 22, colr, false, false, true))
+		list.add_child(line)
+		pos += 1
+
+
+## Altura da rolagem dos ajustes: o painel inteiro (título + bordas) tem que caber na tela.
+func _fit_settings() -> void:
+	if settings_scroll:
+		var vy := get_viewport_rect().size.y
+		settings_scroll.custom_minimum_size = Vector2(560, clampf(vy - 300.0, 240.0, 1000.0))
+
+
 func _open_settings() -> void:
+	_fit_settings()
 	settings_layer.visible = true
 	_refresh_labels()
 	Global.pop_in(settings_panel)
@@ -1053,16 +1256,148 @@ func _sync_discover() -> void:
 		sync_label.text = "PC encontrado em %s. Toque em Baixar músicas." % found
 
 
+## Busca a lista do servidor e abre a escolha das músicas.
 func _sync_start() -> void:
 	if syncer.is_busy():
 		return
 	Global.songs_host = SongSync.normalize(sync_host.text)
 	Global.save_settings()
+	sync_label.remove_theme_color_override("font_color")
+	sync_label.text = "Buscando a lista de músicas..."
+	sync_button.disabled = true
+	var res: Dictionary = await syncer.fetch_list(sync_host.text)
+	sync_button.disabled = false
+	if not res["ok"]:
+		sync_label.text = res["text"]
+		sync_label.add_theme_color_override("font_color", Global.C_RED)
+		return
+	if (res["songs"] as Array).is_empty():
+		sync_label.text = "O servidor não tem nenhuma música com chart."
+		return
+	sync_label.text = ""
+	_open_song_picker(res["songs"])
+
+
+func _download_selected(dirs: Array) -> void:
 	sync_bar.value = 0.0
 	sync_bar.visible = true
 	sync_button.disabled = true
-	sync_label.remove_theme_color_override("font_color")
-	syncer.sync(sync_host.text)
+	syncer.sync(sync_host.text, dirs)
+
+
+var picker_layer: Control
+
+## Lista do servidor com caixas de marcar: o jogador escolhe o que baixar.
+func _open_song_picker(songs: Array) -> void:
+	if picker_layer:
+		picker_layer.queue_free()
+	picker_layer = Control.new()
+	picker_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(picker_layer)
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.75)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	picker_layer.add_child(dim)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	picker_layer.add_child(center)
+	var vp := get_viewport_rect().size
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(minf(vp.x - 40.0, 640.0), 0)
+	panel.add_theme_stylebox_override("panel", Global.leather_box())
+	center.add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	panel.add_child(col)
+	col.add_child(Global.make_label("ESCOLHA AS MÚSICAS", 30, Global.C_AMBER, true, false, true))
+	var info: Label = Global.make_label("", 18, Global.C_MUTED, true, true)
+	col.add_child(info)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, clampf(vp.y - 380.0, 200.0, 900.0))
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 2)
+	scroll.add_child(list)
+	var boxes: Array = []  # [CheckBox, dir, size]
+	var dl_btn: Button = Global.make_button("Baixar", 24, 64, "brick")
+	var update_info := func():
+		var n := 0
+		var total := 0
+		for b in boxes:
+			if (b[0] as CheckBox).button_pressed:
+				n += 1
+				total += int(b[2])
+		info.text = "%d de %d marcadas  ·  %.0f MB" % [n, boxes.size(), total / 1048576.0]
+		dl_btn.text = "Baixar %d" % n if n > 0 else "Baixar"
+		dl_btn.disabled = n == 0
+	var have := 0
+	for song in songs:
+		var cb := CheckBox.new()
+		var label := String(song["name"])
+		if String(song["artist"]) != "":
+			label += "  —  " + String(song["artist"])
+		var mb := int(song["size"]) / 1048576.0
+		match String(song["state"]):
+			"tem":
+				label += "   (já baixada)"
+				cb.disabled = true
+				have += 1
+			"atualizar":
+				label += "   (%.0f MB, atualizar)" % mb
+			_:
+				label += "   (%.0f MB)" % mb
+		cb.text = label
+		cb.add_theme_font_override("font", Global.ui_font)
+		cb.add_theme_font_size_override("font_size", 20)
+		cb.add_theme_color_override("font_color", Global.C_CREAM)
+		cb.add_theme_color_override("font_disabled_color", Global.C_MUTED)
+		cb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		cb.clip_text = true
+		cb.custom_minimum_size = Vector2(0, 44)
+		cb.toggled.connect(func(_on: bool): update_info.call())
+		list.add_child(cb)
+		if not cb.disabled:
+			boxes.append([cb, String(song["dir"]), int(song["size"])])
+	var sel_row := HBoxContainer.new()
+	sel_row.add_theme_constant_override("separation", 8)
+	var all_btn: Button = Global.make_button("Marcar todas", 20, 52)
+	all_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	all_btn.pressed.connect(func():
+		for b in boxes:
+			(b[0] as CheckBox).set_pressed_no_signal(true)
+		update_info.call())
+	sel_row.add_child(all_btn)
+	var none_btn: Button = Global.make_button("Desmarcar", 20, 52)
+	none_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	none_btn.pressed.connect(func():
+		for b in boxes:
+			(b[0] as CheckBox).set_pressed_no_signal(false)
+		update_info.call())
+	sel_row.add_child(none_btn)
+	col.add_child(sel_row)
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	var cancel: Button = Global.make_button("Cancelar", 22, 64)
+	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel.pressed.connect(func(): picker_layer.queue_free())
+	act_row.add_child(cancel)
+	dl_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dl_btn.pressed.connect(func():
+		var dirs: Array = []
+		for b in boxes:
+			if (b[0] as CheckBox).button_pressed:
+				dirs.append(b[1])
+		picker_layer.queue_free()
+		_download_selected(dirs))
+	act_row.add_child(dl_btn)
+	col.add_child(act_row)
+	if boxes.is_empty():
+		info.text = "Você já tem todas as %d músicas desse servidor." % have
+		dl_btn.disabled = true
+	else:
+		update_info.call()
 
 
 func _sync_status(text: String, frac: float) -> void:
