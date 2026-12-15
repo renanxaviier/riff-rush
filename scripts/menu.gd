@@ -689,11 +689,11 @@ func _build_settings() -> void:
 
 	# ---- músicas vindas do PC (servidor_celular no PC, Wi-Fi ou Tailscale)
 	box.add_child(Global.make_label("SERVIDOR DE MÚSICAS", 26, Global.C_AMBER, true, false, true))
-	box.add_child(Global.make_label("O Riff Rush não vem com músicas. Quem tem as próprias músicas com chart abre o servidor no PC e escolhe aqui o que baixar.",
+	box.add_child(Global.make_label("O Riff Rush não fornece músicas. Use as suas: coloque o endereço do seu servidor ou site de músicas (com o índice musicas.json) e escolha o que baixar. Você é responsável pelo conteúdo que adiciona.",
 		16, Global.C_MUTED, true, true))
 	sync_host = LineEdit.new()
 	sync_host.text = Global.songs_host
-	sync_host.placeholder_text = "Endereço do servidor, ex.: 192.168.0.10:8000"
+	sync_host.placeholder_text = "192.168.0.10:8000 ou https://seusite.com/musicas"
 	sync_host.custom_minimum_size = Vector2(0, 60)
 	sync_host.add_theme_font_size_override("font_size", 22)
 	sync_host.add_theme_font_override("font", Global.ui_font)
@@ -734,7 +734,7 @@ func _build_settings() -> void:
 	sync_bar.add_theme_stylebox_override("background", bar_bg)
 	sync_bar.add_theme_stylebox_override("fill", bar_fg)
 	box.add_child(sync_bar)
-	sync_label = Global.make_label("No PC, abra o servidor de músicas e toque em Escolher músicas.",
+	sync_label = Global.make_label("Coloque o endereço e toque em Escolher músicas.",
 		17, Global.C_MUTED, true, true)
 	box.add_child(sync_label)
 	syncer = SongSync.new()

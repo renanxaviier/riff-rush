@@ -20,6 +20,12 @@ var user_id := ""
 var email := ""
 var nickname := ""
 var logging_in := false
+## Acesso ao Google Drive do próprio jogador (opcional, pedido à parte).
+## O refresh token fica só neste aparelho; o Supabase só o troca por um access token novo.
+var drive_refresh := ""
+var drive_token := ""
+var drive_expires := 0.0
+const DRIVE_SCOPE := "https://www.googleapis.com/auth/drive.readonly"
 
 var _verifier := ""
 var _handoff := ""
@@ -39,8 +45,36 @@ func is_logged_in() -> bool:
 
 # ------------------------------------------------------------------ login com Google
 
+func has_drive() -> bool:
+	return is_logged_in() and drive_refresh != ""
+
+
+## Pede ao Google acesso de leitura ao Drive (refaz o login com essa permissão).
+func connect_drive() -> void:
+	login_google(true)
+
+
+## Access token do Google Drive válido, ou "" se não houver acesso (aí: connect_drive()).
+func drive_access_token() -> String:
+	if drive_refresh == "":
+		return ""
+	if drive_token != "" and Time.get_unix_time_from_system() < drive_expires - 60.0:
+		return drive_token
+	var r := await _request("/functions/v1/drive-token", HTTPClient.METHOD_POST, {"refresh_token": drive_refresh}, true)
+	if r["ok"] and r["data"] is Dictionary and String(r["data"].get("access_token", "")) != "":
+		drive_token = String(r["data"]["access_token"])
+		drive_expires = Time.get_unix_time_from_system() + float(r["data"].get("expires_in", 3600))
+		return drive_token
+	if r["code"] == 401:  # acesso ao Drive revogado ou vencido
+		drive_refresh = ""
+		drive_token = ""
+		_save()
+		changed.emit()
+	return ""
+
+
 ## Abre o login do Google no navegador. O jogo fica perguntando ao servidor até o login voltar.
-func login_google() -> void:
+func login_google(with_drive := false) -> void:
 	if logging_in:
 		return
 	_verifier = _random_token(64)
@@ -50,6 +84,8 @@ func login_google() -> void:
 	var auth := URL + "/auth/v1/authorize?provider=google" \
 		+ "&redirect_to=" + redirect.uri_encode() \
 		+ "&code_challenge=" + challenge + "&code_challenge_method=s256"
+	if with_drive:
+		auth += "&scopes=" + DRIVE_SCOPE.uri_encode() + "&access_type=offline&prompt=consent"
 	logging_in = true
 	_poll_until = Time.get_unix_time_from_system() + 600.0
 	login_status.emit("Conclua o login no navegador e volte ao jogo.")
@@ -85,6 +121,12 @@ func _exchange_code(code: String) -> void:
 		login_status.emit("Não consegui entrar. Tente de novo.")
 		return
 	_take_session(r["data"])
+	var pr := String(r["data"].get("provider_refresh_token", ""))
+	if pr != "":
+		drive_refresh = pr
+		drive_token = String(r["data"].get("provider_token", ""))
+		drive_expires = Time.get_unix_time_from_system() + 3000.0
+		_save()
 	await fetch_profile()
 	login_status.emit("Conectado como %s" % nickname)
 	await _flush_pending()
@@ -97,6 +139,8 @@ func logout() -> void:
 	email = ""
 	nickname = ""
 	expires_at = 0.0
+	drive_refresh = ""
+	drive_token = ""
 	_save()
 	changed.emit()
 
@@ -267,6 +311,7 @@ func _save() -> void:
 	cfg.set_value("conta", "email", email)
 	cfg.set_value("conta", "nickname", nickname)
 	cfg.set_value("conta", "pending", _pending)
+	cfg.set_value("conta", "drive_refresh", drive_refresh)
 	cfg.save(FILE)
 
 
@@ -279,3 +324,4 @@ func _load() -> void:
 	email = String(cfg.get_value("conta", "email", ""))
 	nickname = String(cfg.get_value("conta", "nickname", ""))
 	_pending = cfg.get_value("conta", "pending", [])
+	drive_refresh = String(cfg.get_value("conta", "drive_refresh", ""))

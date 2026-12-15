@@ -26,7 +26,7 @@ Cinco pistas, fogo nos trilhos e o público pulando no seu ritmo.</p>
 | **Banda** | MAY, LEO, LUCAS e BIA, cada um com 5 poses animadas (parado, tocando, overdrive, erro, vitória). |
 | **Multiplayer** | Duelo contra um amigo pelo Wi-Fi ou pela internet (servidor leve no PC, via Tailscale). |
 | **Versões** | **Lite** para Android e **PC Lite** para Windows, publicadas em [Releases](https://github.com/renanxaviier/riff-rush/releases). Vêm sem nenhuma música. |
-| **Músicas** | Quem tem as próprias músicas com chart abre o **servidor de músicas** no PC e escolhe no jogo quais baixar (Wi-Fi ou Tailscale). |
+| **Músicas** | O jogo não traz músicas. Cada pessoa aponta para a **própria fonte** (servidor no PC ou qualquer site https com o índice `musicas.json`) e escolhe no jogo o que baixar. |
 | **Conta** | Opcional: entrar com Google salva recordes na nuvem e mostra o ranking por música. Só apelido e resultados vão para o servidor. |
 | **Formatos** | Lê `.chart` do Clone Hero e importa `notes.mid` (seções, Star Power, HOPO/strum forçado, trilhas separadas). |
 
@@ -37,8 +37,31 @@ Na página de [Releases](https://github.com/renanxaviier/riff-rush/releases/late
 - **`RiffRush_Lite.apk`**: Android. Instale e abra (pode ser preciso permitir "instalar apps desconhecidos").
 - **`RiffRush_PC_Lite.zip`**: Windows. Descompacte e abra o `RiffRush.exe`.
 
-Os dois vêm **sem músicas**. Para jogar, use as suas: coloque as pastas em `songs/` (PC) ou baixe do seu PC pelo
-**servidor de músicas** (Ajustes → Servidor de músicas → Escolher músicas).
+Os dois vêm **sem músicas**. Para jogar, use as suas (veja abaixo).
+
+## Suas músicas
+
+O Riff Rush **não fornece, hospeda nem indica músicas**. Ele só sabe ler músicas com chart (`notes.chart` do
+Clone Hero, áudio e `song.ini`). **Quem adiciona conteúdo é responsável por ele e por ter direito de usá-lo.**
+
+Três formas de colocar as suas:
+
+1. **Pasta local**: copie as pastas para `songs/` (PC) ou `RiffRush/songs` no armazenamento do celular.
+2. **Servidor no seu PC**: rode `ferramentas/servidor_celular.py` e, no jogo, coloque o endereço que ele mostra
+   (`192.168.x.x:8000`, ou o IP do Tailscale para acessar de fora de casa).
+3. **Qualquer site https**: gere o índice com `python ferramentas/gerar_indice.py <pasta das músicas>`, suba a pasta
+   inteira para o seu site/servidor e coloque no jogo o endereço dela (`https://seusite.com/musicas`).
+
+No jogo: **Ajustes → Servidor de músicas → Escolher músicas**, marque o que quer e toque em **Baixar**.
+
+### Formato do índice (`musicas.json`)
+
+```json
+{"songs": [{"dir": "Banda - Musica", "name": "Musica", "artist": "Banda", "size": 1234,
+  "files": [{"name": "notes.chart", "size": 100, "url": "Banda%20-%20Musica/notes.chart"}]}]}
+```
+
+`url` pode ser relativa ao `musicas.json` ou absoluta. Sem `url`, o jogo usa `/musicas/<dir>/<arquivo>` do servidor.
 
 ## Ferramentas (`ferramentas/`)
 
@@ -48,6 +71,7 @@ Os dois vêm **sem músicas**. Para jogar, use as suas: coloque as pastas em `so
   sustain ≥ 200 ms com respiro, Star Power a cada ~16 compassos e densidade tocável por dificuldade.
 - **`importar_mid.py`**: converte pastas com `notes.mid` para `.chart` e junta as trilhas de áudio (backing + guitarra).
 - **`servidor_celular.py`**: servidor de músicas. Serve as **suas** músicas do PC para o celular (Wi-Fi ou Tailscale), com descoberta automática; no jogo você escolhe quais baixar.
+- **`gerar_indice.py`**: cria o `musicas.json` de uma pasta de músicas, para hospedar em qualquer site https.
 
 ## Como rodar
 
